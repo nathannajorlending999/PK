@@ -22,7 +22,7 @@ f.addEventListener('submit', async (e) => {
 async function finish(j) {
   const card = document.createElement('div'); card.className = 'card'; const t = document.createElement('h2'), p = document.createElement('p'); t.textContent = 'You’re all set'; p.textContent = (j.trial ? 'Your Twilio account is still a trial, so it can only call phones you have verified there. Upgrade it before you call clients. ' : '') + 'PK is starting. This takes a few seconds.'; card.append(t, p);
   f.querySelectorAll('.card,#go,h1,p.hint').forEach((x) => x.remove()); f.append(card);
-  const b = document.createElement('button'); b.type = 'button'; b.className = 'main'; b.textContent = 'Open PK'; b.onclick = () => location.replace('/#numbers');
-  for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 1500)); try { if ((await fetch('/api/setup', { cache: 'no-store' })).status === 401) { p.textContent = p.textContent.replace('PK is starting. This takes a few seconds.', 'Next, sign in with your new password. Then get a phone number to call and text from.'); b.onclick = () => { location.hash = 'numbers'; location.reload(); }; card.append(b); b.focus(); return; } } catch {} }
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'main'; b.textContent = 'Open PK'; b.onclick = () => location.replace('/#settings');
+  for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 1500)); try { if ((await fetch('/api/setup', { cache: 'no-store' })).status === 401) { p.textContent = p.textContent.replace('PK is starting. This takes a few seconds.', 'Next, sign in with your new password. Then connect Twilio in Settings, if you haven’t yet.'); b.onclick = () => { location.hash = 'settings'; location.reload(); }; card.append(b); b.focus(); return; } } catch {} }
   p.textContent = 'PK is taking longer than usual. Refresh this page in a minute.';
 }

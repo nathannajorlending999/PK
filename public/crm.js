@@ -5,7 +5,7 @@ function crmNav() {
     Object.entries(myCrm()).map(([k, t]) => h('a', { href: '#' + k, class: (k === S.page ? 'on' : '') + (k === 'add' ? ' addcrm' : ''), 'aria-current': k === S.page ? 'page' : null }, icon(k), t)),
     h('div', { class: 'low' }, h('button', { type: 'button', class: 'crmbtn back', onclick: () => { S.crm = false; location.hash = 'dialer'; } }, icon('back'), 'Back to Dialer'),
       h('button', { type: 'button', class: 'mode', role: 'switch', 'aria-checked': String(isDark()), onclick: () => setDark(!isDark()) }, icon('moon'), 'Dark Mode', h('span', { class: 'sw', 'aria-hidden': 'true' })),
-      h('div', { class: 'foot' }, S.me && !S.me.owner ? [S.me.name, ' · ', signOut()] : [S.settings.demo ? 'Practice mode' : S.settings.provider === 'signalwire' ? 'SignalWire connected' : 'Twilio connected', S.me?.team && [' · ', signOut()]])));
+      h('div', { class: 'foot' }, S.me && !S.me.owner ? [S.me.name, ' · ', signOut()] : [S.settings.demo ? 'Practice mode' : lineState(), S.me?.team && [' · ', signOut()]])));
 }
 const fullName = (r) => [r.first, r.last].filter(Boolean).join(' ') || 'No name';
 
@@ -293,7 +293,6 @@ function openMsg(m) {
 // ---------- AI Assist ----------
 // Replies to incoming texts as you. Drafts wait for your OK unless you turn that off.
 const AI = { tab: 'waiting' };
-const HASNAME = { birthdate: 'birthdate', income: 'income', spouse_income: "spouse's income", amount: 'amount', home_value: 'home value', owes: 'what they owe' };
 views.assist = async () => {
   const d = await api('GET', '/assist'), c = d.conf;
   const sw = (on, label, fn) => h('button', { type: 'button', role: 'switch', class: 'cs', 'aria-checked': String(on), 'aria-label': label, onclick: tryDo(async (e) => { const b = e.currentTarget, v = b.getAttribute('aria-checked') !== 'true'; await fn(v); b.setAttribute('aria-checked', String(v)); }) }, h('i'));
@@ -301,29 +300,31 @@ views.assist = async () => {
   const status = h('span', { class: 'pill' }), pill = () => { status.className = 'pill' + (c.mode !== 'off' ? ' live' : ''); status.textContent = c.mode === 'off' ? 'Off' : c.approve ? '● On · waiting for your OK on each reply' : '● On · replying for you'; };
   pill();
   const wait = h('select', { 'aria-label': 'How long to wait', onchange: tryDo((e) => save({ wait: Number(e.target.value) })) }, [5, 10, 15, 30, 60].map((n) => h('option', { value: n, selected: c.wait === n }, n === 60 ? '1 hour' : `${n} minutes`)));
-  const mode = (k, title, text) => h('label', { class: c.mode === k ? 'on' : '' }, h('input', { type: 'radio', name: 'aimode', checked: c.mode === k, onchange: tryDo(async (e) => { await save({ mode: k }); e.target.closest('.modes').querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.contains(e.target))); toast(k === 'off' ? 'AI Assist is off.' : 'AI Assist is on. It only answers texts that come in from now on.'); }) }), h('div', null, h('b', null, ...title), h('small', null, text)));
+  const mode = (k, title, text) => h('label', { class: c.mode === k ? 'on' : '' }, h('input', { type: 'radio', name: 'aimode', checked: c.mode === k, onchange: tryDo(async (e) => { try { await save({ mode: k }); } catch (x) { await views.assist(); throw x; } e.target.closest('.modes').querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.contains(e.target))); toast(k === 'off' ? 'AI Assist is off.' : 'AI Assist is on. It only answers texts that come in from now on.'); }) }), h('div', null, h('b', null, ...title), h('small', null, text)));
+  const what = h('textarea', { rows: 7, maxlength: 6000, 'aria-label': 'What it should say', placeholder: 'Nothing here yet. Write what you do, what it should find out, and what to say once it has everything.' }, c.notes);
   const list = h('div', { id: 'ailist' }), tabs = h('div', { class: 'tabs2', role: 'group', 'aria-label': 'Show' });
   put($main, heading('AI Assist', status),
-    !d.ai && h('div', { class: 'msg' }, 'AI Assist needs the Claude key (ANTHROPIC_API_KEY) in Railway, the same one the AI Agent uses.'),
+    !d.ai && h('div', { class: 'msg' }, 'AI Assist needs a Claude key, the same one the AI Agent uses. ', h('a', { href: '#settings' }, 'Connect it in Settings')), !c.notes && h('div', { class: 'msg' }, 'Its instructions are blank, so it stays off. Write them below before you turn it on.'),
+    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h2', null, 'What it should say'), what, h('div', { class: 'row end', style: 'margin-top:8px' }, btn('Save instructions', async () => { await save({ notes: what.value }); toast('Saved.'); await views.assist(); }, 'main'))),
     h('div', { class: 'ag' },
       h('div', null, h('div', { class: 'card' }, h('h2', null, 'When should it reply?'), h('div', { class: 'modes' },
           mode('off', ['Off'], 'You answer every text yourself.'), mode('wait', ['If I don’t answer in ', wait], 'It waits, then replies if you haven’t.'), mode('all', ['Reply to everything'], 'It answers every new text right away.')),
           h('div', { class: 'srow', style: 'border-top:1px solid var(--line);margin-top:6px' }, h('div', null, h('b', null, 'Let me OK each reply first'), h('div', { class: 'hint' }, 'Replies wait here until you press Send.')), sw(c.approve, 'Let me OK each reply first', (v) => save({ approve: v }))),
           h('div', { class: 'srow' }, h('div', null, h('b', null, 'Only text during calling hours'), h('div', { class: 'hint' }, 'Your calling hours, where they live. No Sundays.')), sw(c.hours, 'Only text during calling hours', (v) => save({ hours: v })))),
         h('div', { class: 'card', style: 'margin-top:14px' }, h('h2', null, 'How it works'), h('div', { class: 'hint', style: 'line-height:1.75' },
-          '✓ Texts as you, in first person', h('br'), '✓ Confirms the amount, home value and what they owe if needed', h('br'), '✓ Asks to confirm their birthdate and yearly income (and spouse’s if married)', h('br'), '✓ Pushes back once on a “no”', h('br'), '✓ Then: “I’ll work on your file and follow up before end of day, or worst case within 24 hours.”', h('br'), '✓ Hands rates, approvals and anything it can’t answer to you', h('br'), '✓ Leaves do not call and in-process clients alone', h('br'), '✓ Tells the truth if someone asks if it’s a bot', h('br'),
+          '✓ Texts as you, in first person', h('br'), '✓ Follows the instructions you write', h('br'), '✓ Hands prices, approvals and anything it can’t answer to you', h('br'), '✓ Leaves do not call and in-process clients alone', h('br'), '✓ Tells the truth if someone asks if it’s a bot', h('br'),
           h('b', { style: 'color:var(--ink)' }, 'Never asks for a Social Security number.')))),
       h('div', null, h('div', { class: 'card' }, tabs, list))));
   const draw = async () => {
     const r = await api('GET', `/assist/list?tab=${AI.tab}`), n = r.counts;
-    put(tabs, [['waiting', `Waiting for you${n.waiting ? ' ' + n.waiting : ''}`], ['ready', `Ready to run${n.ready ? ' ' + n.ready : ''}`], ['sent', 'Everything it sent']].map(([k, t]) => h('button', { type: 'button', class: AI.tab === k ? 'on' : '', 'aria-pressed': String(AI.tab === k), onclick: () => { AI.tab = k; draw().catch((e) => toast(e.message, true)); } }, t)));
+    put(tabs, [['waiting', `Waiting for you${n.waiting ? ' ' + n.waiting : ''}`], ['ready', `Got everything${n.ready ? ' ' + n.ready : ''}`], ['sent', 'Everything it sent']].map(([k, t]) => h('button', { type: 'button', class: AI.tab === k ? 'on' : '', 'aria-pressed': String(AI.tab === k), onclick: () => { AI.tab = k; draw().catch((e) => toast(e.message, true)); } }, t)));
     const who = (x) => ({ id: x.contact_id, phone: x.phone, first: x.first, last: x.last });
-    if (!r.list.length) return put(list, h('p', { class: 'hint' }, AI.tab === 'waiting' ? (c.mode === 'off' ? 'Nothing here. Turn AI Assist on, or open a client who texted you and press “Draft a reply” in their AI Assist box.' : 'Nothing waiting. New replies show up here.') : AI.tab === 'ready' ? 'No one yet. When a client gives their birthdate and income, they show up here.' : 'Nothing sent yet.'));
-    if (AI.tab === 'ready') return put(list, r.list.map((x) => h('div', { class: 'ready' }, h('b', null, fullName(x)), h('span', { class: 'hint' }, `Has ${(x.has || []).map((k) => HASNAME[k]).join(', ') || 'birthdate, income'}`), h('span', { class: 'hint' }, `Got it ${ago(x.ready)}`), h('span', { class: 'rb' }, btn('Open client', () => crmOpen(who(x)), 'small'), btn('Done', async () => { await api('PUT', `/assist/client/${x.contact_id}`, { done: true }); await draw(); }, 'small')))));
+    if (!r.list.length) return put(list, h('p', { class: 'hint' }, AI.tab === 'waiting' ? (c.mode === 'off' ? 'Nothing here. Turn AI Assist on, or open a client who texted you and press “Draft a reply” in their AI Assist box.' : 'Nothing waiting. New replies show up here.') : AI.tab === 'ready' ? 'No one yet. When a client has given everything your instructions ask for, they show up here.' : 'Nothing sent yet.'));
+    if (AI.tab === 'ready') return put(list, r.list.map((x) => h('div', { class: 'ready' }, h('b', null, fullName(x)), h('span', { class: 'hint' }, (x.has || []).length ? `Has ${x.has.join(', ')}` : 'Has what you asked for'), h('span', { class: 'hint' }, `Got it ${ago(x.ready)}`), h('span', { class: 'rb' }, btn('Open client', () => crmOpen(who(x)), 'small'), btn('Done', async () => { await api('PUT', `/assist/client/${x.contact_id}`, { done: true }); await draw(); }, 'small')))));
     if (AI.tab === 'sent') return put(list, r.list.map((x) => h('div', { class: 'draft' }, h('div', { class: 'h' }, h('b', null, fullName(x)), h('span', { class: 'hint' }, ago(x.done_at))), x.said && h('div', { class: 'them' }, `“${x.said}”`), h('div', { class: 'ai' }, x.sent), h('div', { class: 'b' }, btn('Open client', () => crmOpen(who(x)), 'small')))));
     put(list, r.list.map((x) => {
       const box = h('div', { class: 'draft' + (x.state !== 'waiting' ? ' need' : '') });
-      const meta = h('span', { class: 'hint' }, [ago(x.at), x.has.length && `has ${x.has.map((k) => HASNAME[k]).join(', ')}`].filter(Boolean).join(' · '));
+      const meta = h('span', { class: 'hint' }, [ago(x.at), x.has.length && `has ${x.has.join(', ')}`].filter(Boolean).join(' · '));
       if (x.state !== 'waiting') { put(box, h('div', { class: 'h' }, h('b', null, fullName(x)), meta), x.said && h('div', { class: 'them' }, `“${x.said}”`), h('div', { class: 'needs' }, h('b', null, x.state === 'failed' ? 'Could not write a reply: ' : x.kind === 'stop' ? 'Asked to stop: ' : 'Needs you: '), x.why || ''), h('div', { class: 'b' }, btn('Dismiss', async () => { await api('POST', `/assist/${x.id}/skip`); await draw(); }, 'small'), btn('Open client', () => crmOpen(who(x)), 'small main'))); return box; }
       const text = h('div', { class: 'ai' }, x.draft);
       const send = btn('Send', async () => { const ed = box.querySelector('textarea'); await api('POST', `/assist/${x.id}/send`, { text: ed ? ed.value : x.draft }); toast(`Sent to ${x.first || 'them'}.`); await draw(); }, 'small main');
@@ -342,9 +343,8 @@ function assistBox(r) {
   const draw = async () => {
     const d = await api('GET', `/assist/client/${r.id}`), on = !d.paused;
     const sw = h('button', { type: 'button', role: 'switch', class: 'cs', 'aria-checked': String(on), 'aria-label': 'AI Assist for this client', onclick: tryDo(async () => { await api('PUT', `/assist/client/${r.id}`, { paused: on }); toast(on ? 'AI Assist is paused for this client.' : 'AI Assist can text this client again.'); await draw(); }) }, h('i'));
-    const got = d.has.filter((k) => k === 'birthdate' || k === 'income'), need = ['birthdate', 'income'].filter((k) => !got.includes(k));
     put(box, h('h4', null, 'AI Assist'),
-      h('div', { class: 'srow', style: 'padding:0;border:0' }, h('div', null, h('b', null, d.ready ? 'Ready to run' : on ? (d.mode === 'off' ? 'Allowed (AI Assist is off)' : 'Replying for you') : 'Paused for this client'), h('div', { class: 'hint' }, d.ready ? `Got their info ${ago(d.ready)}.` : got.length ? `Has ${got.map((k) => HASNAME[k]).join(' and ')}.${need.length ? ` Still needs ${need.map((k) => HASNAME[k]).join(' and ')}.` : ''}` : 'Still needs birthdate and income.')), sw),
+      h('div', { class: 'srow', style: 'padding:0;border:0' }, h('div', null, h('b', null, d.ready ? 'Got everything' : on ? (d.mode === 'off' ? 'Allowed (AI Assist is off)' : 'Replying for you') : 'Paused for this client'), h('div', { class: 'hint' }, d.ready ? `Got their info ${ago(d.ready)}.` : d.has.length ? `Has ${d.has.join(', ')}.` : 'No details from them yet.')), sw),
       d.why && on && h('div', { class: 'hint', style: 'margin-top:6px' }, d.why),
       d.waiting ? h('div', { class: 'hint', style: 'margin-top:8px' }, 'A reply is waiting for your OK. ', h('a', { href: '#assist' }, 'See it')) : d.theirs && !d.why && btn('Draft a reply', async (e) => { e.target.textContent = 'Writing…'; const x = await api('POST', `/assist/client/${r.id}/draft`); toast(x.state === 'waiting' ? 'Reply ready for your OK in AI Assist.' : x.state === 'handoff' ? 'This one needs you. It is in AI Assist.' : x.state === 'skipped' ? 'You already answered them.' : 'No reply needed.'); await draw(); }, 'small wide', { style: 'margin-top:8px' }),
       d.ready && btn('Start over with them', async () => { await api('PUT', `/assist/client/${r.id}`, { restart: true }); await draw(); }, 'small wide link'));
@@ -358,7 +358,7 @@ setInterval(async () => {
   if (!S.settings || document.hidden || !pref('crmAlerts') || S.live.session) return;
   try { const d = await api('GET', `/assist/pings?since=${AP.since}`); AP.since = d.now; for (const x of d.list) { const k = x.id + x.state; if (AP.seen.has(k)) continue; AP.seen.add(k);
     const r = { id: x.contact_id, phone: x.phone, first: x.first, last: x.last }, name = fullName(x);
-    const box = popBox(h('div', { class: 'ph' }, h('i'), x.state === 'waiting' ? `AI reply for ${name} needs your OK` : x.state === 'handoff' ? `${name} needs you` : `${name} is ready to run`), h('p', null, x.state === 'waiting' ? `“${String(x.draft || '').slice(0, 140)}”` : x.state === 'handoff' ? x.why : 'Got their birthdate and income. Saved as a note.'),
+    const box = popBox(h('div', { class: 'ph' }, h('i'), x.state === 'waiting' ? `AI reply for ${name} needs your OK` : x.state === 'handoff' ? `${name} needs you` : `${name} gave you everything`), h('p', null, x.state === 'waiting' ? `“${String(x.draft || '').slice(0, 140)}”` : x.state === 'handoff' ? x.why : 'Their answers are saved as a note.'),
       h('div', { class: 'pb' }, x.state === 'waiting' ? btn('Review', () => { box.remove(); S.crm = true; AI.tab = 'waiting'; location.hash = 'assist'; if (S.page === 'assist') views.assist(); }, 'w') : null, btn('Open client', () => { box.remove(); S.crm = true; crmOpen(r); }, x.state === 'waiting' ? 'g' : 'w'), btn('Later', () => box.remove(), 'g')));
     setTimeout(() => box.remove(), 60000); } } catch {}
 }, 15000);

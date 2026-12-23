@@ -7,7 +7,8 @@ PK is a power dialer and CRM for one person. It starts empty: no clients, no key
 2. Add a **volume** and mount it at `/data`. Do not skip this: without it, everything is lost at the next update.
 3. Add one variable named `SETUP_CODE`. Make up any word or phrase, 6 letters or more.
 4. Under Settings, Networking, **generate a domain**. Keep it to one replica.
-5. Open the domain. The setup page asks for the setup code, then your name, company, licensed states, Twilio and a password. The Claude key is optional; it is for the AI features.
+5. Open the domain. The setup page asks for the setup code, then your name, company, licensed states and a password. Twilio and Claude can be added there or later.
+6. In PK, open **Settings**. The **Connections** card at the top is where Twilio and Claude are connected or changed. The Claude key is optional; it is for the AI features. (In practice mode, `DEMO=1`, these buttons are off.)
 
 Use Twilio and Claude accounts that belong to the person using PK. Never put keys in this repository or send them in a message.
 

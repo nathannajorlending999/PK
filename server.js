@@ -9,7 +9,7 @@ const { Tagger } = require('./lib/tagger');
 const { Sessions } = require('./lib/sessions');
 const { mismo, KINDS: LOANS, LIENS, USES } = require('./lib/mismo');
 const { GROUP_OF, HELD, stageTab, clientInfo, Engine, OUTCOMES, DEFAULT_SKIP, skipTest, plain } = require('./lib/engine');
-const { TwilioGateway } = require('./lib/twilio');
+const { TwilioGateway, NoGateway } = require('./lib/twilio');
 const { SimGateway } = require('./lib/sim');
 const { Texts } = require('./lib/texts');
 const { toContacts, look: lookSheet } = require('./lib/csv');
@@ -33,15 +33,13 @@ function createApp(env = process.env, inject = {}) {
   const demo = env.DEMO === '1';
   const password = env.APP_PASSWORD || (demo ? 'demo' : '');
   if (!demo && !env.PASSWORD_HASH && password.length < 10) throw new Error('Set APP_PASSWORD (at least 10 characters) before starting.');
-  const need = ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN'].filter((k) => !env[k]);
-  if (!demo && need.length) throw new Error('Missing settings: ' + need.join(', ') + '. (Use DEMO=1 to try it without Twilio.)');
   const baseUrl = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN && 'https://' + env.RAILWAY_PUBLIC_DOMAIN) || '').replace(/\/$/, '');
   if (!demo && !/^https:\/\//.test(baseUrl)) throw new Error('Set PUBLIC_URL to this app\'s https:// address.');
 
   const db = openDb(inject.memory || demo ? null : env.DATA_DIR || path.join(__dirname, 'data'));
   const settings = () => ({ agentName: '', company: '', mainNumber: null, hours: { start: 9, end: 20, sunday: false }, states: [], agentPhone: P.normalize(env.AGENT_PHONE), ...Object.fromEntries(db.all("SELECT k,v FROM settings WHERE k<>'browserPhone'").map((r) => [r.k, JSON.parse(r.v)])) });
   let dialAs = null; // the teammate running the dialer right now (their phone rings), or null for the owner
-  const gateway = inject.gateway || (demo ? new SimGateway({ speed: Number(env.DEMO_SPEED) || 1 }) : new TwilioGateway({ sid: env.TWILIO_ACCOUNT_SID, token: env.TWILIO_AUTH_TOKEN, space: env.SIGNALWIRE_SPACE, signing: env.SIGNALWIRE_SIGNING_KEY, baseUrl, db, agentPhone: () => dialAs?.phone || settings().agentPhone, client: inject.client }));
+  const gateway = inject.gateway || (demo ? new SimGateway({ speed: Number(env.DEMO_SPEED) || 1 }) : !(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) ? new NoGateway() : new TwilioGateway({ sid: env.TWILIO_ACCOUNT_SID, token: env.TWILIO_AUTH_TOKEN, space: env.SIGNALWIRE_SPACE, signing: env.SIGNALWIRE_SIGNING_KEY, baseUrl, db, agentPhone: () => dialAs?.phone || settings().agentPhone, client: inject.client }));
   const bare = (v) => String(v ?? '').replace(/[$,\s]/g, '').replace(/\.0+$/, '');
   const engine = new Engine({ db, gateway, agentPhone: () => dialAs?.phone || settings().agentPhone, ignoreHours: demo || inject.ignoreHours });
   const sessions = engine.sessions = new Sessions(db, skipTest); sessions.tidy();
@@ -148,7 +146,7 @@ function createApp(env = process.env, inject = {}) {
   const aiReady = () => !!model && (demo || !!baseUrl) && !env.SIGNALWIRE_SPACE; // the AI's voice runs on a Twilio-only service
   const relay = (v, call) => v.connect({ action: `/twiml/ai-after?c=${call.id}` }).conversationRelay({ url: `${baseUrl.replace(/^http/, 'ws')}/voice-link?k=${call.token}`, welcomeGreeting: agent.hello(call), welcomeGreetingInterruptible: 'dtmf', dtmfDetection: true, ignoreBackchannel: true, interruptSensitivity: 'low', echoPromptFiltering: true,
     // Flux listens and judges "are they done talking?" in one step: quicker answers, fewer false cut-offs from noise.
-    transcriptionProvider: 'Deepgram', speechModel: 'flux', eotThreshold: '0.7', speechTimeout: '2000', partialPrompts: true, hints: [settings().company, settings().agentName, 'HELOC', 'home equity', 'cash-out refinance', 'mortgage', 'reverse mortgage'].map((x) => String(x || '').replace(/,/g, ' ').trim()).filter(Boolean).join(', '), ...voiceFor(call.voice || agent.conf().voice) });
+    transcriptionProvider: 'Deepgram', speechModel: 'flux', eotThreshold: '0.7', speechTimeout: '2000', partialPrompts: true, hints: [settings().company, settings().agentName].map((x) => String(x || '').replace(/,/g, ' ').trim()).filter(Boolean).join(', '), ...voiceFor(call.voice || agent.conf().voice) });
   const sorry = (v) => v.say(`You have reached ${settings().agentName} with ${settings().company}. Sorry we missed you. We will call you back.`);
   const taken = new Set();
   hooks.post('/twiml/inbound', (req, res) => {
@@ -166,20 +164,20 @@ function createApp(env = process.env, inject = {}) {
   const swKey = () => { let k = db.setting('swAiKey', null); if (!k) { k = require('crypto').randomBytes(18).toString('hex'); db.setSetting('swAiKey', k); } return k; };
   const esc = (t) => String(t || '').replace(/[<>&"']/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[ch]));
   function swAnswer(from, mode = 'missed') {
-    const s = settings(), a = agent.conf(), me = s.agentName || 'the loan officer', co = s.company || 'our office', who = (VOICES[a.voice]?.[0] || 'Jessica').split(' ')[0];
+    const s = settings(), a = agent.conf(), me = s.agentName || 'the owner', co = s.company || 'our office', who = (VOICES[a.voice]?.[0] || 'Jessica').split(' ')[0];
     const c = from && db.get('SELECT first, last FROM contacts WHERE phone=? AND gone=0 ORDER BY id DESC', from);
-    const second = mode === 'second', prompt = second ? `You are ${who}, ${me}'s AI assistant at ${co}, a mortgage company. You are on a recorded phone call that ${me}'s office placed to ${c?.first || 'this person'}, who asked online about using the equity in their home. ${me} is talking with another client right now.
-Start with: "Hi${c?.first ? ' ' + c.first : ''}, this is ${who}, ${me}'s AI assistant at ${co}, on a recorded line. ${me} is finishing up with another client. You had asked about getting cash out of your home. Are you still looking into that?" Always be honest that you are an AI assistant.
-If yes: confirm about how much they want, roughly what the home is worth, and what they still owe, one question at a time, then ask the best time today for ${me} to call. Say ${me} will call them back shortly.
+    const second = mode === 'second', prompt = second ? `You are ${who}, ${me}'s AI assistant at ${co}. You are on a recorded phone call that ${me}'s office placed to ${c?.first || 'this person'}. ${me} is talking with another client right now.
+Start with: "Hi${c?.first ? ' ' + c.first : ''}, this is ${who}, ${me}'s AI assistant at ${co}, on a recorded line. ${me} is finishing up with another client. ${a.about ? `This is about ${a.about}. ` : ''}Is now a good time?" Always be honest that you are an AI assistant.
+If yes: find out what they need, one question at a time, then ask the best time today for ${me} to call. Say ${me} will call them back shortly.
 If they are not interested, thank them and end. If they want to stop getting calls, say you will make sure of that and end.
-Never quote rates or payments, never say anyone is approved, never ask for a Social Security number or bank details. Keep it short and natural.
-${a.notes ? 'What to know: ' + a.notes : ''}` : `You are ${who}, an AI assistant answering the phone for ${me} at ${co}, a mortgage company. ${me} could not get to the phone right now.
+Never quote prices, rates or payments, never say anyone is approved, never ask for a Social Security number or bank details. Keep it short and natural.
+${a.notes ? 'What to know: ' + a.notes : ''}` : `You are ${who}, an AI assistant answering the phone for ${me} at ${co}. ${me} could not get to the phone right now.
 Start with: "Hi, this is ${who}, ${me}'s AI assistant at ${co}. ${me} can't get to the phone right now, but I can take a message." Always be honest that you are an AI assistant.
 ${c?.first ? `The caller is probably ${[c.first, c.last].filter(Boolean).join(' ')}.` : 'Ask for their name.'} Find out what they are calling about and the best time for ${me} to call them back. Keep it short, warm and natural: one question at a time.
-Never quote rates or payments, never say anyone is approved, never ask for a Social Security number or bank details. If they want to stop getting calls, tell them you will make sure of that.
+Never quote prices, rates or payments, never say anyone is approved, never ask for a Social Security number or bank details. If they want to stop getting calls, tell them you will make sure of that.
 When you have their name, reason and a callback time, say ${me} will call them back, thank them and say goodbye.
 ${a.notes ? 'What to know: ' + a.notes : ''}`;
-    const post = 'Summarize this call in 2 or 3 plain sentences for the loan officer: who called, what they want, and the best time to call back. On the last line write exactly "DO NOT CALL: yes" if they asked to stop being called, otherwise "DO NOT CALL: no".';
+    const post = `Summarize this call in 2 or 3 plain sentences for ${me}: who called, what they want, and the best time to call back. On the last line write exactly "DO NOT CALL: yes" if they asked to stop being called, otherwise "DO NOT CALL: no".`;
     const url = `${baseUrl}/sw-ai?k=${swKey()}&m=${second ? 'second' : 'missed'}&from=${encodeURIComponent(from || '')}`;
     return `<?xml version="1.0" encoding="UTF-8"?><Response><Connect><AI postPromptURL="${esc(url)}"><Prompt>${esc(prompt)}</Prompt><PostPrompt>${esc(post)}</PostPrompt></AI></Connect></Response>`;
   }
@@ -348,7 +346,7 @@ ${a.notes ? 'What to know: ' + a.notes : ''}`;
   }));
   // The AI agent calls the people you picked. With standby, your headset waits for anyone who asks for you.
   app.post('/api/ai/run', h(async (q) => {
-    if (!aiReady()) throw new Error('Add your Claude key first (see SETUP.md).');
+    if (!aiReady()) throw new Error('Add your Claude key first (Settings, Connections).');
     if (engine.s || agent.run) throw new Error('Something is already running. End it first.');
     let ids = Array.isArray(q.body.ids) ? [...new Set(q.body.ids.map(Number).filter(Number.isInteger))].slice(0, 10000) : null, label;
     if (ids) label = ids.length === 1 ? '1 person you picked' : `${ids.length} people you picked`;
@@ -636,14 +634,17 @@ ${a.notes ? 'What to know: ' + a.notes : ''}`;
     const b = q.body, was = agent.conf(), tag = String(b.tag || '').trim().slice(0, 60);
     if (!plain(tag)) throw new Error('The permission tag cannot be blank.');
     if (env.SIGNALWIRE_SPACE && b.outbound) throw new Error('On SignalWire, the AI can answer missed calls and second pickups, but it cannot make calls on its own. That part needs Twilio.');
-    if ((b.inbound || b.outbound || b.takeover) && !model && !env.SIGNALWIRE_SPACE) throw new Error('Add your Claude key first (see SETUP.md).');
+    if ((b.inbound || b.outbound || b.takeover) && !model && !env.SIGNALWIRE_SPACE) throw new Error('Add your Claude key first (Settings, Connections).');
     const confirmedAt = plain(tag) === plain(was.tag) && was.confirmedAt ? was.confirmedAt : b.confirm === true ? Date.now() : null;
     if ((b.outbound || b.takeover) && !confirmedAt) throw new Error('Please tick the box about written permission first.');
-    db.setSetting('ai', { inbound: !!b.inbound, outbound: !!b.outbound, takeover: !!b.takeover, voice: VOICES[b.voice] ? b.voice : was.voice, transfers: !!b.transfers, tag, maxPerDay: Math.min(200, Math.max(1, Math.round(Number(b.maxPerDay)) || 40)), notes: String(b.notes || '').slice(0, 6000), sendInfo: b.sendInfo === undefined ? was.sendInfo : !!b.sendInfo, info: b.info === undefined ? was.info : String(b.info).trim().slice(0, 900), confirmedAt });
+    const notes = String(b.notes ?? was.notes).slice(0, 6000), about = String(b.about ?? was.about).replace(/\s+/g, ' ').trim().slice(0, 160);
+    if ((b.inbound || b.outbound || b.takeover) && !notes.trim()) throw new Error('Write what it should know and do before you turn it on.');
+    if ((b.outbound || b.takeover) && !about) throw new Error('Write what the call is about before you let it call people.');
+    db.setSetting('ai', { inbound: !!b.inbound, outbound: !!b.outbound, takeover: !!b.takeover, voice: VOICES[b.voice] ? b.voice : was.voice, transfers: !!b.transfers, tag, maxPerDay: Math.min(200, Math.max(1, Math.round(Number(b.maxPerDay)) || 40)), notes, about, sendInfo: b.sendInfo === undefined ? was.sendInfo : !!b.sendInfo, info: b.info === undefined ? was.info : String(b.info).trim().slice(0, 900), confirmedAt });
     agent.error = null; return aiView();
   }));
   app.post('/api/ai/test-call', h(async (q) => {
-    if (!aiReady()) throw new Error('Add your Claude key first (see SETUP.md).');
+    if (!aiReady()) throw new Error('Add your Claude key first (Settings, Connections).');
     const phone = P.normalize(q.body.phone), nums = db.all('SELECT * FROM numbers WHERE enabled=1'); if (!phone) throw new Error('That phone number does not look right.');
     if (!nums.length) throw new Error('Turn on at least one phone number first (Numbers page).');
     if (nums.some((n) => n.phone === phone)) throw new Error('That is one of your caller ID numbers. Use a different phone, like your cell.');
@@ -653,7 +654,7 @@ ${a.notes ? 'What to know: ' + a.notes : ''}`;
   // Typed practice conversation. Nothing is called, booked or saved.
   let tryout = null;
   app.post('/api/ai/try', h(async (q) => {
-    if (!model) throw new Error('Add your Claude key first (see SETUP.md).');
+    if (!model) throw new Error('Add your Claude key first (Settings, Connections).');
     if (q.body.start || !tryout) { const call = { id: 0, dir: q.body.dir === 'in' ? 'in' : 'out', phone: '+15865550110', contact: q.body.dir === 'in' ? null : { first: 'Pat', phone: '+15865550110', state: 'MI', details: SAMPLE }, details: {} }; tryout = { call, talk: agent.talk(call, true) }; }
     const t = tryout, text = String(q.body.text || '').trim().slice(0, 500);
     if (text && !t.talk.over) { if (t.busy) throw new Error('One moment, it is still answering.'); t.busy = true; try { await t.talk.hear(text); } finally { t.busy = false; } }
@@ -766,7 +767,7 @@ ${a.notes ? 'What to know: ' + a.notes : ''}`;
   // Tags and stages to tick in Settings: everything your clients have, plus your pipeline tabs.
   const uniq = (list) => [...new Map(list.map((v) => [plain(v), v])).values()].sort((a, b) => a.localeCompare(b));
   const choices = () => ({ tags: uniq(['In process', ...db.all('SELECT DISTINCT j.value v FROM contacts c, json_each(c.tags) j WHERE c.gone=0').map((r) => r.v)]), stages: uniq([...crm.columns().filter((c) => c.local && !c.hidden).map((c) => c.name), ...db.all("SELECT DISTINCT stage v FROM contacts WHERE gone=0 AND stage<>''").map((r) => r.v)]) });
-  const pub = () => { const s = settings(), k = db.get('SELECT lines, script, max_attempts, retry_hours FROM campaigns WHERE id=1'); return { ...s, ...k, phoneTaken: !!s.agentPhone && !!db.get('SELECT 1 x FROM numbers WHERE enabled=1 AND phone=?', s.agentPhone), skip: s.skip || DEFAULT_SKIP, choices: choices(), demo, links: { twilio: demo || env.SIGNALWIRE_SPACE ? '' : String(env.TWILIO_ACCOUNT_SID).slice(-4), signalwire: env.SIGNALWIRE_SPACE || '', claude: !!env.ANTHROPIC_API_KEY }, provider: env.SIGNALWIRE_SPACE ? 'signalwire' : 'twilio', outcomes: Object.entries(OUTCOMES).map(([id, o]) => ({ id, label: o.label })), publicUrl: baseUrl }; };
+  const pub = () => { const s = settings(), k = db.get('SELECT lines, script, max_attempts, retry_hours FROM campaigns WHERE id=1'); return { ...s, ...k, phoneTaken: !!s.agentPhone && !!db.get('SELECT 1 x FROM numbers WHERE enabled=1 AND phone=?', s.agentPhone), skip: s.skip || DEFAULT_SKIP, choices: choices(), demo, links: { twilio: demo || env.SIGNALWIRE_SPACE || !(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) ? '' : String(env.TWILIO_ACCOUNT_SID).slice(-4), signalwire: env.SIGNALWIRE_SPACE || '', claude: !demo && !!env.ANTHROPIC_API_KEY }, provider: env.SIGNALWIRE_SPACE ? 'signalwire' : 'twilio', outcomes: Object.entries(OUTCOMES).map(([id, o]) => ({ id, label: o.label })), publicUrl: baseUrl }; };
   app.get('/api/settings', h(pub));
   // Add or change a connection. It is checked first, then PK restarts to use it.
   app.put('/api/links', h(async (q) => {

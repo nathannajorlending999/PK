@@ -15,19 +15,19 @@
 <form class="setup" id="f" novalidate>
   <img class="lite" src="/logo-full.png?v=1" alt="PK"><img class="night" src="/logo-full-light.png?v=1" alt="PK">
   <h1>Set up PK</h1>
-  <p class="hint">You do this once. Have your Twilio account open in another tab.</p>
+  <p class="hint">You do this once. Twilio and Claude can wait: you can connect them any time in Settings.</p>
   <div class="msg" id="why" role="alert" hidden></div>
   <div class="card"><h2>1. About you</h2>
     <label class="f" style="margin-top:14px">Setup code<input name="code" autocomplete="off" autocapitalize="off"><small>It came with the link you were sent.</small></label>
     <div class="pair"><label class="f">Your full name<input name="name" autocomplete="name"></label><label class="f">Company<input name="company" autocomplete="organization"></label></div>
     <label class="f">Your own phone number<input name="phone" type="tel" autocomplete="tel"><small>The dialer rings this phone, and call-backs go here. Clients see your Twilio numbers. If you turn on the AI Agent, it gives this number to clients who ask how to reach you.</small></label>
     <fieldset id="states"><legend>States where you are licensed</legend><div class="states"></div><small class="hint"><span id="count">Click each one.</span> PK only calls and texts people in these states.</small></fieldset></div>
-  <div class="card"><h2>2. Twilio</h2><p class="hint">This makes your calls and sends your texts, and bills you for them. You need a paid account to call clients.</p>
+  <div class="card"><h2>2. Twilio <span class="hint" style="font-weight:400">(optional, you can add it later in Settings)</span></h2><p class="hint">This makes your calls and sends your texts, and bills you for them. You need a paid account to call clients.</p>
     <ol><li>Sign in at twilio.com.</li><li>On the home page, copy your <b>Account SID</b> and <b>Auth Token</b>.</li></ol>
     <label class="f">Account SID<input name="sid" autocomplete="off" spellcheck="false" placeholder="AC…"></label><label class="f">Auth Token<input name="token" type="password" autocomplete="off"></label></div>
   <div class="card"><h2>3. Make a password</h2><p class="hint">You’ll sign in to PK with it. At least 10 letters or numbers.</p>
     <label class="f">Password<input name="password" type="password" autocomplete="new-password"></label><label class="c"><input type="checkbox" id="peek">Show it</label></div>
-  <details class="card"><summary>AI Agent (optional, skip it for now)</summary>
+  <details class="card"><summary>AI Agent (optional, you can add it later in Settings)</summary>
     <ol style="margin-top:14px"><li>Make an account at platform.claude.com and add a payment card.</li><li>Create an API key and copy it here.</li></ol>
     <label class="f">Claude key<input name="claude" type="password" autocomplete="off"></label>
     <div class="pair"><label class="f">Work email<input name="email" type="email" autocomplete="email"><small>The AI can text it to clients who ask.</small></label><label class="f">When the AI talks about you, it says<select name="calls"><option value="he">he</option><option value="she">she</option></select></label></div></details>

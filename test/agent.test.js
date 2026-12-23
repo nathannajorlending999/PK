@@ -12,7 +12,7 @@ async function rig(opts = {}) {
   const asked = []; let script = [];
   const ai = http.createServer((q, s) => { let b = ''; q.on('data', (d) => (b += d)).on('end', async () => {
     const body = JSON.parse(b); asked.push(body); if (opts.aiDown) { s.statusCode = 529; return s.end('{}'); }
-    const blocks = body.tools ? script.shift() || [{ text: 'Okay.' }] : [{ text: 'They want a kitchen loan.' }];
+    const blocks = body.tools ? script.shift() || [{ text: 'Okay.' }] : [{ text: 'They want a quote.' }];
     const ev = (o) => s.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`); s.setHeader('content-type', 'text/event-stream'); ev({ type: 'message_start' });
     for (const [i, k] of blocks.entries()) {
       ev({ type: 'content_block_start', index: i, content_block: k.tool ? { type: 'tool_use', id: 't' + asked.length + i, name: k.tool, input: {} } : { type: 'text', text: '' } });
@@ -33,7 +33,7 @@ async function rig(opts = {}) {
   const dial = (key) => new Promise((ok, no) => { const ws = new WebSocket(`ws://127.0.0.1:${port}/voice-link?k=${key}`); ws.got = []; ws.on('message', (m) => ws.got.push(JSON.parse(m))); ws.on('open', () => ok(ws)); ws.on('error', no); ws.say = (o) => ws.send(JSON.stringify(o)); ws.spoken = () => ws.got.filter((m) => m.type === 'text').map((m) => m.token).join(''); });
   x.db.run("INSERT INTO numbers VALUES('+15865550199','N',1,0)"); x.db.setSetting('mainNumber', '+15865550199');
   const add = (id, o = {}) => x.db.run('INSERT INTO contacts(id,campaign_id,first,phone,state,grp,tags,blocked,stage) VALUES(?,1,?,?,?,?,?,?,?)', id, 'Pat' + id, o.phone || '+1586555011' + id, 'MI', 'leads', JSON.stringify(o.tags || ['AI OK']), o.blocked || null, o.stage || '');
-  const on = () => x.db.setSetting('ai', { outbound: true, inbound: true, confirmedAt: 1 });
+  const on = () => x.db.setSetting('ai', { outbound: true, inbound: true, confirmedAt: 1, notes: 'Ask what they need.', about: 'your request' });
   return { ...x, port, cookie: () => cookie, api, hook, dial, add, on, made, asked, play: (...s) => { script = s; }, done: () => { srv.closeAllConnections(); srv.close(); ai.closeAllConnections(); ai.close(); } };
 }
 
@@ -43,7 +43,8 @@ test('AI only calls people with the permission tag', async () => {
     assert.deepEqual(r.agent.candidates().map((c) => c.id), [1]);
     await r.agent.tick(); assert.equal(r.made.length, 0, 'off until turned on');
     assert.match((await r.api('PUT', '/ai', { outbound: true, tag: 'AI OK', notes: '' })).body.error, /written permission/); assert.match((await r.api('PUT', '/ai', { outbound: true, tag: '!!', confirm: true })).body.error, /blank/);
-    assert.equal((await r.api('PUT', '/ai', { outbound: true, tag: 'AI OK', confirm: true, notes: 'x' })).status, 200); assert.match((await r.api('PUT', '/ai', { outbound: true, tag: 'HELOC', notes: 'x' })).body.error, /written permission/, 'a new tag needs a new confirmation');
+    for (const [b, re] of [[{ outbound: true, notes: ' ', about: 'x' }, /know and do/], [{ inbound: true, notes: '' }, /know and do/], [{ outbound: true, notes: 'x', about: '' }, /call is about/]]) assert.match((await r.api('PUT', '/ai', { tag: 'AI OK', confirm: true, ...b })).body.error, re, 'stays off while its script is blank');
+    assert.equal((await r.api('PUT', '/ai', { outbound: true, tag: 'AI OK', confirm: true, notes: 'x', about: 'your request' })).status, 200); assert.match((await r.api('PUT', '/ai', { outbound: true, tag: 'HELOC', notes: 'x', about: 'your request' })).body.error, /written permission/, 'a new tag needs a new confirmation');
     r.db.run("INSERT INTO calls(phone,direction,started_at,result) VALUES('+15865550111','out',?,'no answer')", Date.now() - 36e5); assert.equal(r.agent.candidates().length, 0, 'not if you called them today'); r.db.run('DELETE FROM calls');
     const [c] = r.agent.candidates(1); r.db.run("UPDATE contacts SET tags='[]' WHERE id=1"); assert.equal(await r.agent.place(c), null); assert.equal(r.made.length, 0, 'the tag came off a moment before the call');
   } finally { r.done(); }
@@ -57,13 +58,13 @@ test('a full AI call: greeting, details, booking, goodbye', async () => {
     assert.match(xml, /Hi Pat1, this is Jessica with Alex(&apos;|')s office at Sample Lending, on a recorded line\. Press 9 to opt out\./); assert.match(xml, /dtmfDetection="true"/); assert.match(xml, /wss:\/\/d\.example/);
     await assert.rejects(r.dial('wrong')); const ws = await r.dial(key); await assert.rejects(r.dial(key), undefined, 'key works once'); ws.say({ type: 'setup' });
     const day = new Date(Date.now() + 2 * 864e5); if (day.getDay() === 0) day.setDate(day.getDate() + 1); const d = day.toLocaleDateString('en-CA');
-    r.play([{ text: 'Happy to help. ' }, { tool: 'save_details', input: { money_for: 'kitchen', note: 'my social is 123-45-6789' } }], [{ text: 'What time works?' }]);
+    r.play([{ text: 'Happy to help. ' }, { tool: 'save_details', input: { looking_for: 'a quote', note: 'my social is 123-45-6789' } }], [{ text: 'What time works?' }]);
     ws.say({ type: 'prompt', voicePrompt: 'I want to redo my kitchen', last: true }); await until(() => /What time works/.test(ws.spoken()));
-    const a = r.asked[0]; assert.equal(a.model, 'claude-haiku-5-5'); assert.match(a.system[0].text, /Never quote or guess interest rates/); assert.ok(!('temperature' in a)); assert.ok(a.tools.some((t) => t.name === 'transfer'));
+    const a = r.asked[0]; assert.equal(a.model, 'claude-haiku-5-5'); assert.match(a.system[0].text, /Never quote or guess prices/); assert.ok(!('temperature' in a)); assert.ok(a.tools.some((t) => t.name === 'transfer'));
     r.play([{ tool: 'book_callback', input: { local_time: d + 'T23:00' } }], [{ tool: 'book_callback', input: { local_time: d + 'T15:00' } }], [{ text: 'You are set. Goodbye!' }, { tool: 'end_call', input: { reason: 'done' } }]);
     ws.say({ type: 'prompt', voicePrompt: 'Call me at 11 at night. Okay, 3 then.', last: true }); await until(() => ws.got.some((m) => m.type === 'end'), 9000);
     assert.ok(JSON.stringify(r.asked.at(-2).messages).includes('can only be booked'), 'late hour refused'); ws.close(); await r.hook('/hooks/ai?c=1', { CallStatus: 'completed' });
-    const row = await until(() => { const c = r.db.get('SELECT * FROM ai_calls'); return c.summary && c; }); assert.equal(row.result, 'booked'); assert.equal(row.summary, 'They want a kitchen loan.'); assert.ok(!row.details.includes('6789'), 'social is never kept in details'); assert.equal(row.callback_at, zoned(d + 'T15:00', 'America/New_York'));
+    const row = await until(() => { const c = r.db.get('SELECT * FROM ai_calls'); return c.summary && c; }); assert.equal(row.result, 'booked'); assert.equal(row.summary, 'They want a quote.'); assert.ok(!row.details.includes('6789'), 'social is never kept in details'); assert.equal(row.callback_at, zoned(d + 'T15:00', 'America/New_York'));
     const c = r.db.get('SELECT * FROM contacts'); assert.equal(c.ai_done, 1); assert.equal(c.last_result, 'callback'); assert.equal(c.next_at, row.callback_at); assert.equal(r.agent.candidates().length, 0);
     assert.ok((await r.api('GET', '/ai/calls/1')).body.transcript.some((l) => /redo my kitchen/.test(l.text)));
   } finally { r.done(); }
@@ -112,7 +113,7 @@ test('second pickup: the AI takes tagged people only, then puts them through whe
     const go = async () => { await r.engine.start({ ids: [1, 2, 3], label: 'x' }, 'phone'); r.engine.agentJoined(r.engine.s.id, 'CAme'); return until(() => { const l = [...(r.engine.s?.lines.values() || [])]; return l.length === 3 && l.every((x) => x.sid) && Object.fromEntries(l.map((x) => [x.contact.id, x.id])); }); };
     const answer = (id) => r.hook('/twiml/lead?id=' + id, { From: '+15865550199', To: '+15865550110' });
     let id = await go(); await answer(id[1]); await r.hook('/hooks/detect?id=' + id[1], { AnsweredBy: 'human' }); assert.match(await answer(id[2]), /telemarketing purposes/, 'off until turned on'); r.engine.stop();
-    assert.equal((await r.api('PUT', '/ai', { takeover: true, transfers: true, tag: 'AI OK', confirm: true, notes: '' })).status, 200);
+    assert.equal((await r.api('PUT', '/ai', { takeover: true, transfers: true, tag: 'AI OK', confirm: true, notes: 'x', about: 'y' })).status, 200);
     id = await go(); assert.match(await answer(id[1]), /dialer-/); await r.hook('/hooks/detect?id=' + id[1], { AnsweredBy: 'human' }); assert.match(await answer(id[3]), /telemarketing purposes/, 'no permission tag: recorded message');
     const xml = await answer(id[2]); assert.match(xml, /Hi Pat2, this is Jessica with Alex(&apos;|')s office/); const ws = await r.dial(/k=([\w-]+)/.exec(xml)[1]); assert.deepEqual(r.engine.view().ai.map((x) => [x.name, x.can]), [['Pat2', true]]);
     await r.hook('/hooks/lead?id=' + id[3], { CallStatus: 'completed' }); assert.equal(r.engine.dropStats(1).dropped, 1);
@@ -126,7 +127,7 @@ test('second pickup: the AI takes tagged people only, then puts them through whe
 });
 test('second pickup: voicemail and failed AI connections are recorded honestly', async () => {
   const r = await rig(); try {
-    for (const i of [1, 2, 3]) r.add(i); r.db.setSetting('ai', { takeover: true, confirmedAt: 1 }); await r.engine.start({ ids: [1, 2, 3], label: 'x' }, 'phone'); r.engine.agentJoined(r.engine.s.id, 'CAme');
+    for (const i of [1, 2, 3]) r.add(i); r.db.setSetting('ai', { takeover: true, confirmedAt: 1, notes: 'Ask what they need.', about: 'your request' }); await r.engine.start({ ids: [1, 2, 3], label: 'x' }, 'phone'); r.engine.agentJoined(r.engine.s.id, 'CAme');
     const l = await until(() => { const a = [...r.engine.s.lines.values()]; return a.length === 3 && a.every((x) => x.sid) && a; }); const p = { From: '+15865550199', To: '+15865550110' }; await r.hook('/twiml/lead?id=' + l[0].id, p); await r.hook('/twiml/lead?id=' + l[1].id, p); await r.hook('/twiml/lead?id=' + l[2].id, p);
     await r.hook('/hooks/detect?id=' + l[1].id, { AnsweredBy: 'machine_start' }); assert.ok(r.made.some((m) => m[0] === 'end' && m[1] === l[1].sid)); await r.hook('/hooks/lead?id=' + l[1].id, { CallStatus: 'completed' }); await r.hook('/hooks/lead?id=' + l[2].id, { CallStatus: 'completed' });
     assert.equal(r.db.get('SELECT result FROM calls WHERE id=?', l[1].id).result, 'voicemail'); assert.equal(r.db.get('SELECT result FROM calls WHERE id=?', l[2].id).result, 'abandoned'); assert.equal(r.agent.calls.size, 0);
@@ -161,7 +162,7 @@ test('never says the same thing twice after writing something down', async () =>
 test('confirms what is on file only on calls we place, and never hints at the rest', () => {
   const { systemPrompt } = require('../lib/agent'), s = { agentName: 'Alex', company: 'SL' }, contact = { first: 'Pat', phone: '+15865550110', state: 'MI', email: 'p@x.com', details: { address: '9 Elm, Warren, MI', cashOut: '40000', homeValue: '$350,000', loan: '210000', birthday: '1970-03-04', credit: '712' } };
   const out = systemPrompt({ s, ai: { notes: 'N' }, dir: 'out', contact, now: 1e12, transfers: true }), inn = systemPrompt({ s, ai: { notes: 'N' }, dir: 'in', contact, now: 1e12 });
-  assert.match(out, /9 Elm/); assert.match(out, /\$40,000/); assert.match(out, /\$350,000/); for (const x of ['1970', '712', '210', 'p@x']) assert.ok(!out.includes(x), x); for (const x of ['9 Elm', '40,000', '350,000', '1970']) assert.ok(!inn.includes(x), x);
+  assert.match(out, /9 Elm/); for (const x of ['1970', '712', '210', 'p@x', '40,000', '350,000']) assert.ok(!out.includes(x), x); for (const x of ['9 Elm', '40,000', '350,000', '1970']) assert.ok(!inn.includes(x), x);
 });
 test('waits when someone is mid-sentence, not when they answer', async () => {
   const { isFragment } = require('../lib/agent'); for (const x of ['I', 'um', "Well, I'm...", 'So', 'Yeah, I', 'and', 'Just']) if (!['So'].includes(x)) assert.ok(isFragment(x), x); for (const x of ['Yes.', 'Yeah', 'Yeah. I do.', 'Yeah, I am.', 'No', 'Black.', '105000.', 'Yes, yes.', 'Yep', 'I am']) assert.ok(!isFragment(x), x);
@@ -180,7 +181,7 @@ test('voice and introduction: natural voice by default, plain "AI" where the rul
     const hi = (state, phone = '+15865550110') => r.agent.hello({ dir: 'out', contact: { first: 'Pat', phone, state } }); assert.match(hi('MI'), /this is Jessica with Alex's office at/); assert.doesNotMatch(hi('MI'), /assistant/); assert.match(hi(null, null), /AI assistant/); for (const s of ['ME', 'CA', 'UT']) assert.match(hi(s), /AI assistant/); assert.match(hi(null, '+12075550110'), /AI assistant/); assert.match(r.agent.hello({ dir: 'in', contact: null }), /AI assistant/);
     for (const s of ['MI', 'ME']) assert.match(hi(s), /Press 9 to opt out/);
     const { code } = (await r.api('POST', '/ai/test-call', { phone: '248-555-0137', voice: 'liam' })).body; assert.match(await r.hook('/twiml/ai-test-ok?c=1', { Digits: code }), /voice="TX3LPaxmHKxFdv7VOQHJ-v4_turbo-0.4_0.8"/); assert.match(r.agent?.hello?.({ voice: "liam", dir: "out", contact: { first: "Alex", state: "MI" } }) || "this is Liam with", /this is Liam with/);
-    assert.equal((await r.api('PUT', '/ai', { tag: 'AI OK', voice: 'chris', notes: 'x' })).body.voice, 'chris'); assert.equal((await r.api('PUT', '/ai', { tag: 'AI OK', voice: 'nope', notes: 'x' })).body.voice, 'chris');
+    assert.equal((await r.api('PUT', '/ai', { tag: 'AI OK', voice: 'chris', notes: 'x', about: 'your request' })).body.voice, 'chris'); assert.equal((await r.api('PUT', '/ai', { tag: 'AI OK', voice: 'nope', notes: 'x', about: 'your request' })).body.voice, 'chris');
   } finally { r.done(); }
 });
 
@@ -225,7 +226,7 @@ test('listening: noise does not derail it, side talk gets silence, and answers s
 
 test('Listen, Go Live and Live Transfer', async () => {
   const r = await rig(); try {
-    for (const i of [1, 2, 3]) r.add(i); r.db.setSetting('ai', { takeover: true, transfers: true, confirmedAt: 1 }); const p = { From: '+15865550199', To: '+15865550110' };
+    for (const i of [1, 2, 3]) r.add(i); r.db.setSetting('ai', { takeover: true, transfers: true, confirmedAt: 1, notes: 'Ask what they need.', about: 'your request' }); const p = { From: '+15865550199', To: '+15865550110' };
     const setup = async () => { r.db.run('DELETE FROM calls'); r.db.run("UPDATE contacts SET status='new', next_at=0, ai_done=0"); await r.engine.start({ ids: [1, 2, 3], label: 'x' }, 'phone'); r.engine.agentJoined(r.engine.s.id, 'CAme');
       const l = await until(() => { const a = [...(r.engine.s?.lines.values() || [])]; return a.length === 3 && a.every((x) => x.sid) && a; }); await r.hook('/twiml/lead?id=' + l[0].id, p); await r.hook('/hooks/detect?id=' + l[0].id, { AnsweredBy: 'human' });
       const xml = await r.hook('/twiml/lead?id=' + l[1].id, p), ws = await r.dial(/k=([\w-]+)/.exec(xml)[1]); ws.say({ type: 'setup' }); await r.hook('/hooks/lead?id=' + l[2].id, { CallStatus: 'no-answer' }); const id = r.engine.view().ai[0].id; return { l, ws, id, after: async () => { const e = await until(() => ws.got.find((m) => m.type === 'end'), 9000); ws.close(); return r.hook('/twiml/ai-after?c=' + id, { HandoffData: e.handoffData, SessionStatus: 'ended' }); } }; };
@@ -269,12 +270,12 @@ test('calling again: 4 hours if nobody picked up, a day if they did, 3 a day at 
 });
 
 test('the first seconds of a call: hello, who is this, call screening, voicemail greetings', async () => {
-  const { opener, isMailbox } = require('../lib/agent'), say = opener({ s: { agentName: 'Alex Rivera', company: 'Sample Lending' }, contact: { first: 'Pat' }, name: 'Jessica' });
+  const { opener, isMailbox } = require('../lib/agent'), say = opener({ ai: { about: 'your request' }, s: { agentName: 'Alex Rivera', company: 'Sample Lending' }, contact: { first: 'Pat' }, name: 'Jessica' });
   const ai = { who: 'ai', text: 'x' }, them = (text) => ({ who: 'them', text });
-  for (const t of ['Hello?', 'Hi.', 'Yes, hello?', 'Hello? Hello?']) assert.match(say(t, [ai]), /^Hi Pat, it's Jessica with Alex Rivera's office at Sample Lending\. You had asked online about getting cash out of your home\. Are you still looking into that\?$/, t);
+  for (const t of ['Hello?', 'Hi.', 'Yes, hello?', 'Hello? Hello?']) assert.match(say(t, [ai]), /^Hi Pat, it's Jessica with Alex Rivera's office at Sample Lending\. You had asked about your request\. Are you still looking into that\?$/, t);
   assert.equal(say('Hello?', [ai, them('Hello?'), ai]), 'Hi Pat, can you hear me okay?'); assert.equal(say('Hello?', [ai, them('Hello?'), them('Hello?')]), null);
   for (const t of ['Yes.', 'Yeah, yeah', 'Yes I am', 'Hi, I am busy', 'No.', 'Stop calling me']) assert.equal(say(t, [ai]), null, t); assert.equal(say('Hello?', [ai, them('I want forty thousand')]), null);
-  for (const t of ["Who's this?", 'Hello, who is calling please?', 'Who am I speaking with?']) assert.match(say(t, [ai]), /This is Jessica\. I'm an AI assistant for Alex Rivera.*still something you're looking for\?/, t);
+  for (const t of ["Who's this?", 'Hello, who is calling please?', 'Who am I speaking with?']) assert.match(say(t, [ai]), /This is Jessica\. I'm an AI assistant for Alex Rivera.*still looking into that\?/, t);
   const apple = "Hi, if you record your name and reason for calling, I'll see if this person is available."; assert.match(say(apple, [ai]), /the AI assistant for Alex Rivera.*calling for Pat/); assert.equal(say(apple, [ai, them(apple)]), null); assert.match(say('Hello?', [ai, them(apple)]), /^Hi Pat, it's/); assert.equal(isMailbox(apple), false);
   for (const t of ['Message is too short. Record your message after the tone.', 'Please leave a message after the beep', 'Your call has been forwarded to an automated voice messaging system', 'or press the pound sign']) assert.equal(isMailbox(t), true, t);
   for (const t of ['Can I take a message?', 'Would you like to leave a message?', 'Hello?', 'I got your voicemail', 'She is not available right now', 'I left you a message']) assert.equal(isMailbox(t), false, t);

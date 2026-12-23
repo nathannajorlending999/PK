@@ -68,9 +68,9 @@ test('call history sections', async () => {
   const cookie = (await fetch(base + '/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"password":"demo"}' })).headers.get('set-cookie').split(';')[0], get = async (s) => (await fetch(base + '/history?show=' + s, { headers: { cookie } })).json();
   const call = (n, result, disposition, notes) => db.run('INSERT INTO calls(phone,started_at,result,disposition,notes) VALUES(?,?,?,?,?)', p(n), n, result, disposition || null, notes || null), ai = (n, result, details = '{}', dir = 'out') => db.run('INSERT INTO ai_calls(phone,dir,started_at,ended_at,result,details,summary) VALUES(?,?,?,?,?,?,?)', p(n), dir, n, n, result, details, 'Sum');
   call(1, 'voicemail'); call(2, 'no answer'); call(3, 'talked', 'interested'); call(4, 'talked', 'dnc'); call(5, 'talked', null, 'Wants 50k'); call(6, 'talked', 'not_interested', 'No thanks'); call(7, 'abandoned'); call(8, 'ai'); call(9, 'no answer'); db.run("INSERT INTO dnc VALUES(?,'pressed 9',1)", p(9));
-  ai(10, 'booked'); ai(11, 'talked', '{"cash_wanted":"$40,000"}'); ai(12, 'voicemail'); ai(13, 'do not call', '{"note":"x"}'); ai(14, 'talked', '{"note":"t"}', 'test');
+  ai(10, 'booked'); ai(11, 'talked', '{"looking_for":"A quote"}'); ai(12, 'voicemail'); ai(13, 'do not call', '{"note":"x"}'); ai(14, 'talked', '{"note":"t"}', 'test');
   const phones = async (s) => (await get(s)).rows.map((r) => Number(r.phone.slice(-2))); assert.deepEqual(await phones('hot'), [11, 10, 5, 3]); assert.deepEqual(await phones('missed'), [12, 2, 1]); assert.deepEqual(await phones('stop'), [13, 9, 4]);
-  const all = await get("x'"); assert.equal(all.rows.length, 12); assert.deepEqual(all.counts, { all: 12, hot: 4, missed: 3, stop: 3, talked: 6, in: 0, sessions: 0 }); assert.equal(all.rows.find((r) => r.phone === p(11)).notes, 'Sum\nAmount wanted: $40,000'); web.close(); web.closeAllConnections?.();
+  const all = await get("x'"); assert.equal(all.rows.length, 12); assert.deepEqual(all.counts, { all: 12, hot: 4, missed: 3, stop: 3, talked: 6, in: 0, sessions: 0 }); assert.equal(all.rows.find((r) => r.phone === p(11)).notes, 'Sum\nLooking for: A quote'); web.close(); web.closeAllConnections?.();
 });
 
 test('a photo goes out with every text', async () => {

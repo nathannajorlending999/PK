@@ -8,6 +8,7 @@ function rig(reply) {
   const model = { key: 'x', stream: async () => [{ type: 'text', text: JSON.stringify(reply()) }] };
   const add = (first, said, x = {}) => db.run("INSERT INTO contacts(campaign_id,first,phone,state,stage,grp,said,said_at,said_by,mine,mine_at) VALUES(1,?,?,?,?,?,?,?,?,?,?)", first, x.phone || '+12485550' + String(100 + Math.floor(Math.random() * 899)), 'MI', x.stage || 'New lead', x.grp || 'responded', said, x.at ?? now - 60e3, 'text', 'hi', now - 3e5).lastInsertRowid;
   const a = new Assist({ db, texts, note, model, settings: () => ({ agentName: 'Alex', company: 'Sample Lending', hours: { start: 9, end: 20 }, states: [] }), ignoreHours: true, talk: async (c) => [{ me: true, kind: 'text', text: 'hi' }, { me: false, kind: 'text', text: c.said }] });
+  a.setConf({ notes: 'Find out their birthdate.' });
   return { db, a, sent, notes, add };
 }
 
@@ -27,7 +28,7 @@ test('waits for your OK, sends as you, and a ready client gets a note', async ()
   await r.a.send(w[0].id); assert.equal(r.sent.length, 1);
   r.db.run('UPDATE contacts SET said=?, said_at=? WHERE id=?', '1/2/1970, I make 90k', Date.now() + 20, id);
   await r.a.tick(Date.now() + 30); const w2 = r.a.list('waiting')[0]; await r.a.send(w2.id, w2.draft);
-  assert.equal(r.notes.length, 1); assert.match(r.notes[0][1], /Birthdate: 1\/2\/1970/);
+  assert.equal(r.notes.length, 1); assert.match(r.notes[0][1], /birthdate: 1\/2\/1970/);
   assert.equal(r.a.list('ready').length, 1); assert.equal(r.a.client(id).paused, true, 'it stops texting them once it has everything');
   assert.equal(r.db.get('SELECT facts FROM assist WHERE id=?', w2.id).facts, null, 'details are not kept in PK');
 });
@@ -46,8 +47,8 @@ test('leaves in-process and do not call alone; hands rates to you; stop pauses i
 });
 
 test('the instructions: first person, no Social Security numbers, honest about being automated', () => {
-  const p = prompt({ agentName: 'Alex', company: 'Sample Lending' }, { first: 'Ann' }, Date.now());
-  assert.match(p, /first person/); assert.match(p, /Social Security/); assert.match(p, /automated assistant/); assert.match(p, /before end of day, or worst case within 24 hours/); assert.doesNotMatch(p, /hard check/);
+  const p = prompt({ agentName: 'Alex', company: 'Sample Agency', notes: 'Ask for their ZIP.' }, { first: 'Ann' }, Date.now());
+  assert.match(p, /first person/); assert.match(p, /Social Security/); assert.match(p, /automated assistant/); assert.match(p, /Ask for their ZIP\./); assert.doesNotMatch(p, /mortgage|loan|income/i);
   assert.equal(parse('sure {"action":"reply","text":""}').action, 'handoff', 'an empty reply goes to you instead');
 });
 
@@ -67,9 +68,9 @@ test('a text that did not go through gets reworded once, then handed to you', as
   assert.equal(r.sent.length, 2, 'never a third try');
 });
 
-test('the instructions steer clear of the words phone companies blocked', () => {
-  const r = rig(() => ({ action: 'none' })); const p = r.a.prompt ? r.a.prompt({ id: 1, first: 'Ann' }) : require('../lib/assist').prompt?.({}, { first: 'Ann' }, Date.now());
-  if (!p) return; assert.match(p, /no appraisal/); assert.match(p, /ALL CAPS/); assert.match(p, /went through|did go through/);
+test('stays off until you write what it should say', async () => {
+  const r = rig(() => ({ action: 'reply', text: 'Hi' })); r.a.setConf({ mode: 'all' }); assert.equal(r.a.setConf({ notes: ' ' }).mode, 'off', 'clearing the instructions turns it off');
+  assert.throws(() => r.a.setConf({ mode: 'all' }), /what it should say/); const id = r.add('Ann', 'Hello?'); await assert.rejects(r.a.draft(r.db.get('SELECT * FROM contacts WHERE id=?', id)), /what AI Assist should say/); assert.equal(r.a.setConf({ notes: 'x', mode: 'all' }).mode, 'all');
 });
 
 test('STOP and "take me off" count as opting out; everyday words do not', () => {
