@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Join PK</title>
+<link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css">
+<script>try{if(localStorage.getItem('dark')==='yes')document.documentElement.classList.add('dark')}catch(e){}</script>
+</head><body><div class="login"><form id="f" autocomplete="on">
+<img src="/logo-full.png?v=1" alt="PK" style="height:34px">
+<h1 style="font-size:22px;margin:16px 0 4px">Join the team</h1><p id="who" class="hint" style="margin:0 0 6px">Checking your invite…</p>
+<div id="fields" hidden>
+<label class="f">Email<input id="email" type="email" autocomplete="username" readonly></label>
+<label class="f">Make a password<input id="pw" type="password" autocomplete="new-password" minlength="8" required></label>
+<label class="f">Type it again<input id="pw2" type="password" autocomplete="new-password" minlength="8" required></label>
+<p class="hint" style="margin:0 0 12px">At least 8 characters. Only you will know it.</p>
+<button class="main" style="width:100%">Join and sign in</button></div>
+<p id="msg" class="msg" hidden style="margin-top:14px"></p>
+</form></div>
+<script>
+(async () => {
+  const code = location.hash.slice(1), $ = (id) => document.getElementById(id), say = (t) => { $('msg').textContent = t; $('msg').hidden = false; };
+  history.replaceState(null, '', location.pathname); // keep the code out of the address bar
+  if (!code) { $('who').textContent = ''; return say('This link is missing its invite code. Ask for a new invite link.'); }
+  const r = await fetch('/api/join/' + encodeURIComponent(code)); const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $('who').textContent = ''; return say(j.error || 'This invite link does not work. Ask for a new one.'); }
+  $('who').textContent = `Hi ${j.name}. ${j.owner ? j.owner + (j.company ? ' at ' + j.company : '') : 'Your team'} invited you to PK.`; $('email').value = j.email; $('fields').hidden = false; $('pw').focus();
+  $('f').addEventListener('submit', async (e) => {
+    e.preventDefault(); $('msg').hidden = true;
+    if ($('pw').value !== $('pw2').value) return say('The two passwords are not the same.');
+    const r2 = await fetch('/api/join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, password: $('pw').value }) }); const k = await r2.json().catch(() => ({}));
+    if (!r2.ok) return say(k.error || 'That did not work. Try again.'); location.href = '/';
+  });
+})();
+</script></body></html>
